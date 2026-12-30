@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Su-30MKI Preview</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0e141b; font-family: system-ui, sans-serif; }
+    .hud { position: fixed; top: 12px; left: 12px; display: flex; gap: 8px; align-items: center; z-index: 10; }
+    button { background: #1c2633; color: #eef3f8; border: 1px solid #35465c; border-radius: 6px; padding: 8px 12px; cursor: pointer; }
+    button:hover { background: #263446; }
+    .hint { color: #9fb0c4; font-size: 13px; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="hud">
+    <button id="abBtn" type="button">Afterburner: ON</button>
+    <button id="spinBtn" type="button">Auto-Rotate: ON</button>
+    <span class="hint">Drag to orbit · Scroll to zoom</span>
+  </div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const T = THREE;
+    const scene = new T.Scene();
+    scene.background = new T.Color(0x101822);
+    scene.fog = new T.FogExp2(0x101822, 0.012);
+
+    const camera = new T.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 300);
+    camera.position.set(8.5, 4.2, 9.5);
+
+    const renderer = new T.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 1.1, 0);
+
+    scene.add(new T.HemisphereLight(0xdce8f5, 0x262c34, 1.1));
+    const sun = new T.DirectionalLight(0xffffff, 2.2);
+    sun.position.set(12, 18, 10);
+    sun.castShadow = true;
+    scene.add(sun);
+
+    const ground = new T.Mesh(new T.PlaneGeometry(140, 140), new T.MeshStandardMaterial({ color: 0x1d242c, roughness: 0.9 }));
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+    scene.add(new T.GridHelper(140, 70, 0x334155, 0x222c38));
+
+    // Compatibility helpers matching aircraft.js conventions
+    const M = (color, metalness = 0.45, roughness = 0.45) => new T.MeshStandardMaterial({ color, metalness, roughness });
+    const jetM = M(0x5c6b78, 0.5, 0.45);
+    const jetD = M(0x3b4752, 0.55, 0.5);
+    const dark = M(0x1e242b, 0.7, 0.35);
+    const glass = new T.MeshPhysicalMaterial({ color: 0x2b6cb0, metalness: 0.1, roughness: 0.1, transmission: 0.35, transparent: true, opacity: 0.85 });
+    const burnM = new T.MeshBasicMaterial({ color: 0xff8c24, transparent: true, opacity: 0.9 });
+
+    function mesh(parent, geo, mat, x = 0, y = 0, z = 0) {
+      const m = new T.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      parent.add(m);
+      return m;
+    }
+    function tube(parent, rTop, rBot, len, mat, x, y, z) {
+      const g = new T.CylinderGeometry(rTop, rBot, len, 18);
+      g.rotateZ(Math.PI / 2);
+      return mesh(parent, g, mat, x, y, z);
+    }
+    function box(parent, w, h, d, mat, x, y, z) {
+      return mesh(parent, new T.BoxGeometry(w, h, d), mat, x, y, z);
+    }
+    function egg(parent, mat, x, y, z, sx, sy, sz) {
+      const m = mesh(parent, new T.SphereGeometry(1, 18, 14), mat, x, y, z);
+      m.scale.set(sx, sy, sz);
+      return m;
+    }
+    function plate(parent, mat, pts, thickness = 0.05) {
+      const shape = new T.Shape();
+      pts.forEach(([x, y], i) => (i === 0 ? shape.moveTo(x, y) : shape.lineTo(x, y)));
+      shape.closePath();
+      const g = new T.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false });
+      g.rotateX(Math.PI / 2);
+      return mesh(parent, g, mat, 0, thickness / 2, 0);
+    }
+    function wheel(parent, x, z, r) {
+      const g = new T.CylinderGeometry(r, r, r * 0.7, 14);
+      g.rotateX(Math.PI / 2);
+      mesh(parent, g, dark, x, r, z);
+    }
+    function store(parent, x, y, z) {
+      return tube(parent, 0.09, 0.09, 1.4, dark, x, y, z);
+    }
+    function craftBase() {
+      const g = new T.Group();
+      const body = new T.Group();
+      body.position.y = 1.25;
+      g.add(body);
+      scene.add(g);
+      return { g, body };
+    }
+
+    function su30() {
+      const { g, body: b } = craftBase(), racks = [], burn = [], nozzles = [];
+
+      tube(b, .42, .56, 4.4, jetM, .55, 0, 0);
+      tube(b, .025, .42, 3.0, jetM, 4.2, 0, 0);
+      egg(b, glass, 2.05, .46, 0, 1.45, .36, .31);
+      tube(b, .26, .48, 2.7, jetM, -.35, .34, 0);
+      tube(b, .08, .28, 1.9, jetD, -4.35, .05, 0);
+      box(b, 3.3, .26, 1.45, jetM, -1.15, -.08, 0);
+
+      for (const s of [-1, 1]) {
+        box(b, 1.65, .34, .48, jetD, .45, -.28, s * .62);
+        tube(b, .40, .42, 3.55, jetD, -2.05, -.24, s * .62);
+
+        const noz = tube(b, .29, .36, .55, dark, -3.95, -.24, s * .62);
+        noz.rotation.z = .08;
+        nozzles.push(noz);
+
+        const flame = tube(b, .21, .02, 1.65, burnM, -4.95, -.24, s * .62);
+        burn.push(flame);
+
+        plate(b, jetM, [[1.45, s * .42], [.35, s * 1.45], [-2.15, s * 4.35], [-3.05, s * 4.15], [-2.35, s * .45]], .05);
+        tube(b, .05, .08, .95, dark, -2.65, -.05, s * 4.25);
+        plate(b, jetD, [[2.85, s * .36], [2.05, s * 1.68], [1.62, s * 1.62], [1.85, s * .36]], .12);
+        plate(b, jetD, [[-2.95, s * .58], [-4.25, s * 2.25], [-4.85, s * 2.15], [-4.35, s * .58]], -.08);
+
+        const fin = new T.Shape();
+        fin.moveTo(-2.05, .18); fin.lineTo(-3.45, 2.05); fin.lineTo(-4.15, 2.02); fin.lineTo(-3.85, .18);
+        const finMesh = mesh(b, new T.ExtrudeGeometry(fin, { depth: .07, bevelEnabled: false }), jetD, 0, 0, s * .86 - .035);
+        finMesh.rotation.x = -s * .14;
+
+        plate(b, jetD, [[-2.5, -.35], [-3.7, -1.05], [-4.1, -.95], [-3.5, -.35]], .04);
+        for (const z of [1.65, 2.75]) racks.push(store(b, -.95, -.38, s * z));
+        wheel(b, -1.25, s * .95, .26);
+      }
+      wheel(b, 2.65, 0, .2);
+
+      return {
+        group: g,
+        animate(dt, { f, active }) {
+          const ab = active && f > .2;
+          for (let i = 0; i < burn.length; i++) {
+            const q = burn[i];
+            q.visible = ab;
+            if (ab) q.scale.y = .75 + Math.random() * .55;
+            if (nozzles[i]) nozzles[i].rotation.z = ab ? .16 : .04;
+          }
+        }
+      };
+    }
+
+    const jet = su30();
+    let abOn = true;
+    const abBtn = document.getElementById('abBtn');
+    const spinBtn = document.getElementById('spinBtn');
+    abBtn.onclick = () => { abOn = !abOn; abBtn.textContent = `Afterburner: ${abOn ? 'ON' : 'OFF'}`; };
+    spinBtn.onclick = () => { controls.autoRotate = !controls.autoRotate; spinBtn.textContent = `Auto-Rotate: ${controls.autoRotate ? 'ON' : 'OFF'}`; };
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 1.2;
+
+    const clock = new T.Clock();
+    (function loop() {
+      requestAnimationFrame(loop);
+      const dt = clock.getDelta();
+      jet.animate(dt, { f: 1, active: abOn });
+      controls.update();
+      renderer.render(scene, camera);
+    })();
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+  </script>
+</body>
+</html>
